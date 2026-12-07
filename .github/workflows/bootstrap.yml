@@ -1,0 +1,134 @@
+# ===========================================================================
+#  COPY THIS FILE TO  .github/workflows/bootstrap.yml  IN YOUR NEW REPOSITORY
+# ===========================================================================
+#
+#  "Just upload and use" mode
+#  ---------------------------
+#  1. Create an empty GitHub repository.
+#  2. Repo -> "Add file" -> "Create new file"
+#  3. In the filename box type:   .github/workflows/bootstrap.yml
+#  4. Paste this whole file in, then "Commit changes".
+#  5. Drag & drop email-harvester-github-netlify.zip into the repo and commit.
+#  6. That is it - the workflow expands the archive, commits the project and
+#     the rest of the pipeline (harvest -> Netlify deploy) runs by itself.
+#
+name: Bootstrap from ZIP
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - '*.zip'
+      - '**/*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bootstrap-zip
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    name: Unpack the project
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Find the archive
+        id: find
+        run: |
+          set -euo pipefail
+          ARCHIVE=$(find . -maxdepth 2 -name '*.zip' -not -path './.git/*' \
+                    -print -quit | sed 's|^\./||')
+          if [ -z "$ARCHIVE" ]; then
+            echo "No .zip archive present - the project is already unpacked."
+            echo "archive=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+          echo "Found archive: $ARCHIVE"
+
+      - name: Expand the archive
+        if: steps.find.outputs.archive != ''
+        env:
+          ARCHIVE: ${{ steps.find.outputs.archive }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/unpacked
+          python3 - "$ARCHIVE" /tmp/unpacked <<'PY'
+          import os, sys, zipfile
+          src, dest = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(src) as z:
+              for member in z.namelist():
+                  # Never let the archive escape the destination directory.
+                  target = os.path.abspath(os.path.join(dest, member))
+                  if not target.startswith(os.path.abspath(dest)):
+                      print(f"skipping unsafe path: {member}")
+                      continue
+                  z.extract(member, dest)
+          print(f"extracted {src}")
+          PY
+          # The archive holds the repository contents at its root. If it wraps
+          # a single project folder, use that folder as the project root.
+          ROOT=/tmp/unpacked
+          ENTRIES=$(find /tmp/unpacked -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$ENTRIES" -eq 1 ] && [ -d "/tmp/unpacked/$(ls /tmp/unpacked)" ] \
+             && [ -f "/tmp/unpacked/$(ls /tmp/unpacked)/netlify.toml" ]; then
+            ROOT="/tmp/unpacked/$(ls /tmp/unpacked)"
+            echo "Archive wraps a single project folder - using it as the root."
+          fi
+          echo "PROJECT_ROOT=$ROOT" >> "$GITHUB_ENV"
+
+      - name: Copy the project into the repository
+        if: steps.find.outputs.archive != ''
+        env:
+          PROJECT_ROOT: ${{ env.PROJECT_ROOT }}
+        run: |
+          set -euo pipefail
+          cp -a "$PROJECT_ROOT"/. .
+          # Remove the archive so it cannot re-trigger this workflow.
+          rm -f ./*.zip || true
+          echo "--- project files ---"
+          ls -la
+          echo "--- workflows ---"
+          ls -la .github/workflows/ 2>/dev/null || echo "none"
+
+      - name: Commit the unpacked project
+        if: steps.find.outputs.archive != ''
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A -f
+          if git diff --staged --quiet; then
+            echo "Nothing to commit - the project is already in place."
+          else
+            git commit -m "feat: unpack project from uploaded archive"
+            git push
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "### ◈ Project unpacked"
+            echo ""
+            echo "The archive was expanded into the repository and committed."
+            echo ""
+            echo "Next:"
+            echo "1. Add the secret **NETLIFY_AUTH_TOKEN** (Settings -> Secrets"
+            echo "   and variables -> Actions -> New repository secret)."
+            echo "2. Re-run the **Daily Email Harvest** workflow once."
+            echo "3. The **Publish the dashboard** workflow publishes to Netlify"
+            echo "   automatically and writes the live URL to"
+            echo "   \`site/data/deployment.json\`."
+          } >> "$GITHUB_STEP_SUMMARY"
