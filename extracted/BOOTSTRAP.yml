@@ -1,0 +1,34 @@
+name: Bootstrap project ZIP
+on:
+  push:
+    branches: [main, master]
+    paths: ['*.zip','**/*.zip']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Safely unpack and commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="$(find . -maxdepth 2 -type f -name '*.zip' -not -path './.git/*' | head -n1)"
+          [ -n "$ZIP" ] || { echo 'No ZIP found'; exit 1; }
+          python - "$ZIP" <<'PY'
+          import sys,zipfile
+          from pathlib import PurePosixPath
+          z=zipfile.ZipFile(sys.argv[1])
+          for n in z.namelist():
+            p=PurePosixPath(n)
+            if p.is_absolute() or '..' in p.parts: raise SystemExit('Unsafe path '+n)
+          z.extractall('.')
+          PY
+          rm -f "$ZIP"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Bootstrap project from uploaded ZIP' || true
+          git push
