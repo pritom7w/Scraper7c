@@ -1,42 +1,43 @@
 name: Extract Project ZIP
 
-on:
-workflow_dispatch:
+'on':
+  workflow_dispatch:
 
 permissions:
-contents: write
+  contents: write
 
 jobs:
-extract:
-runs-on: ubuntu-latest
+  extract:
+    runs-on: ubuntu-latest
 
-steps:
-  - uses: actions/checkout@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Extract ZIP
-    run: |
-      ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+      - name: Extract ZIP
+        run: |
+          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
 
-      if [ -z "$ZIP" ]; then
-        echo "Project ZIP not found"
-        exit 1
-      fi
+          if [ -z "$ZIP" ]; then
+            echo "Project ZIP not found"
+            exit 1
+          fi
 
-      mkdir extracted
-      unzip -o "$ZIP" -d extracted
+          mkdir -p extracted
+          unzip -o "$ZIP" -d extracted
 
-      ROOT=$(find extracted -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          ROOT=$(find extracted -mindepth 1 -maxdepth 1 -type d | head -n 1)
 
-      if [ -n "$ROOT" ]; then
-        cp -r "$ROOT"/. ./
-      else
-        cp -r extracted/. ./
-      fi
+          if [ -n "$ROOT" ]; then
+            cp -r "$ROOT"/. ./
+          else
+            cp -r extracted/. ./
+          fi
 
-  - name: Commit extracted files
-    run: |
-      git config user.name "github-actions[bot]"
-      git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      git add .
-      git commit -m "Extract project files" || echo "Nothing to commit"
-      git push
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "Extract project files" || echo "Nothing to commit"
+          git push
