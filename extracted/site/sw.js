@@ -1,0 +1,1 @@
+self.addEventListener('install',e=>e.waitUntil(caches.open('ds-v1').then(c=>c.addAll(['/','/manifest.webmanifest']))));
